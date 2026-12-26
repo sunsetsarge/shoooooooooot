@@ -3,7 +3,9 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%231d2b3a'/%3E%3Crect x='3' y='13' width='26' height='6' fill='%23c9a46a'/%3E%3Crect x='3' y='19' width='26' height='3' fill='%238a6a3a'/%3E%3Ctext x='16' y='11' font-family='sans-serif' font-size='11' font-weight='900' text-anchor='middle' fill='%23ffd34e'%3E5%3C/text%3E%3C/svg%3E">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>BRIDGE 5</title>
 <!--
@@ -150,6 +152,16 @@
     #rotateMsg{ display:flex; }
     #hud, .screen{ visibility:hidden; }
   }
+  #credit-rw {
+    position: absolute;
+    bottom: 10px;
+    right: 14px;
+    font-size: 11px;
+    color: rgba(255,255,255,0.50);
+    letter-spacing: 0.04em;
+    pointer-events: none;
+    user-select: none;
+  }
 </style>
 </head>
 <body>
@@ -191,6 +203,7 @@
   <button class="btn" data-mode="bridge">🌉 Bridge Carry <small class="modeBest" id="bestBridge"></small></button>
   <button class="btn gold" id="btnArmory">🛡️ Armory — Upgrades</button>
   <button class="btn gray" id="btnSettings">⚙️ Settings</button>
+  <span id="credit-rw">Blaine Cully</span>
 </div>
 
 <!-- ════════ ARMORY ════════ -->
@@ -279,7 +292,10 @@ const Save={
          best:{stage:0,endless:0,army:0,hero:0,bridge:0}, settings:null, seenHint:false, difficulty:'normal' },
   load(){
     try{ const raw=localStorage.getItem(this.KEY);
-         if(raw) Object.assign(this.data, JSON.parse(raw)); }catch(e){}
+         if(raw){ const saved=JSON.parse(raw), defBest=this.data.best;
+           Object.assign(this.data, saved);
+           // older saves lack best-score keys added later (e.g. bridge): fill from defaults
+           this.data.best=Object.assign({}, defBest, saved.best); } }catch(e){}
   },
   save(){ try{ localStorage.setItem(this.KEY, JSON.stringify(this.data)); }catch(e){} }
 };
@@ -414,7 +430,7 @@ Defs.ENEMIES={
   brute: {hp:150, spd:35,  r:19, pts:35,  dmg:20, coin:.5,  color:'#8a2bb0', color2:'#4d1264'},
   husk:  {hp:65,  spd:50,  r:14, pts:20,  dmg:12, coin:.25, color:'#3f7d3a', color2:'#1f4a1c'},
   boss:  {hp:3400,spd:13,  r:46, pts:500, dmg:45, coin:30,  color:'#d8d4c8', color2:'#6b6457', boss:true},
-  archer:{hp:55,  spd:0,   r:13, pts:18,  dmg:7,  coin:.35, color:'#4f7a3a', color2:'#2b4520', archer:true}
+  archer:{hp:55,  spd:0,   r:13, pts:18,  dmg:7,  coin:.35, color:'#4f7a3a', color2:'#2b4520', archer:true, stand:260}
 };
 
 Defs.CRATES=[
@@ -515,23 +531,17 @@ const CAM={
   playerY(){ return Renderer.LH-165; },
   topDownTopY(){ return Renderer.LH*0.08; }, // where z=zMax appears in top-down view
   project(lx,z){
-    /* Pseudo-3D perspective projection ONLY in Bridge Carry mode.
-       All other modes use an orthographic top-down view. */
-    if(Modes.current==='bridge'){
-      const s=this.near/(this.near+Math.max(z,-this.near*.5));
-      return { x:240+lx*s,
-               y:this.playerY()-(this.playerY()-this.horizonY())*(1-s),
-               s };
-    }
-    /* Top-down orthographic: z maps linearly to y, lx maps 1-to-1 to x, scale=1. */
-    const t=clamp(z/this.zMax,0,1);
-    const py=this.playerY(), topY=this.topDownTopY();
-    return { x:240+lx, y:py-t*(py-topY), s:1 };
+    /* Pseudo-3D perspective projection — player base at bottom, horizon at top.
+       Applies to ALL game modes (bridge, lane, etc.).
+       z=0 = player base (bottom), z=zMax = horizon (top).
+       Entities close to the player appear large and low; enemies spawn near
+       the horizon (high z) and march down toward z=0. */
+    const s=this.near/(this.near+Math.max(z,-this.near*.5));
+    return { x:240+lx*s,
+             y:this.playerY()-(this.playerY()-this.horizonY())*(1-s),
+             s };
   },
-  fade(z){
-    if(Modes.current!=='bridge') return 1; // no horizon fade-in in top-down
-    return clamp((this.zMax-z)/130,0,1);
-  }
+  fade(z){ return clamp((this.zMax-z)/130,0,1); }
 };
 /* â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• INPUT â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
    Touch/mouse uses RELATIVE drag: the squad moves by the same amount the
@@ -560,10 +570,15 @@ const Input={
     const release=()=>{ this.down=false; };
     addEventListener('pointerup',release);
     addEventListener('pointercancel',release);
-    addEventListener('blur',release);
-    addEventListener('keydown',e=>{ this.keys[e.key]=true;
-      if(e.key==='Escape'||e.key==='p') Engine.togglePause(); });
-    addEventListener('keyup',e=>this.keys[e.key]=false);
+    // Losing focus means we will never see the matching keyup, so drop held keys too
+    const dropKeys=()=>{ this.keys={}; };
+    addEventListener('blur',()=>{ release(); dropKeys(); });
+    document.addEventListener('visibilitychange',()=>{ if(document.hidden) dropKeys(); });
+    // Normalise single characters so Shift/Caps Lock can't make keyup miss keydown ('a' vs 'A')
+    const norm=e=>(e.key&&e.key.length===1)?e.key.toLowerCase():e.key;
+    addEventListener('keydown',e=>{ const k=norm(e); if(!k) return; this.keys[k]=true;
+      if(!e.repeat&&(k==='Escape'||k==='p')) Engine.togglePause(); });
+    addEventListener('keyup',e=>{ const k=norm(e); if(k) this.keys[k]=false; });
   }
 };
 
@@ -582,6 +597,7 @@ function newPlayer(mode){
     mods:{power:0,rapid:0,spread:0,fire:0,poison:0,expl:0,unique:0},
     fireAcc:0, shotCounter:0, spinup:0, shield:0,
     score:0, coins:0, kills:0, time:0, scoreMult:1, scoreMultT:0,
+    armyIdleT:0, armyCoinsEarned:0, armyCoinsCapped:false, _armyIdleWarned:false,
     dmgDealt:0, dpsWindow:0, dpsTimer:0, dps:0,
     hero:{lvl:1, xp:0, xpNeed:9, dmgMult:1, rateMult:1, multishot:0, pierce:0,
           crit:0, regen:0, coinMult:1}
@@ -637,8 +653,9 @@ const Modes={
     army:{
       label:()=>'Army Builder',
       init(){ P.hp=1; },
-      diff(){ return (1+P.time*.026+P.troops*.025)*curDiff().diffMult; },
-      spawnInt(){ return Math.max(.22, .82-P.time*.012)*curDiff().spawnMult; },
+      // Steepened: difficulty ramps ~46% faster, spawn interval compresses faster too
+      diff(){ return (1+P.time*.038+P.troops*.032)*curDiff().diffMult; },
+      spawnInt(){ return Math.max(.18, .76-P.time*.020)*curDiff().spawnMult; },
       tierCap(){ return clamp(1+Math.floor(P.time/38), 1, Defs.WEAPON_ORDER.length); },
       update(dt){ Modes.progress=(P.time%60)/60;
         if(Math.random()<dt*.14 && gates.length<2) Spawner.spawnGatePair(); },
@@ -646,7 +663,7 @@ const Modes={
     },
     hero:{
       label:()=>'Hero Lv.'+P.hero.lvl,
-      init(){ P.maxHp=80+25*Perks.active('vest'); P.hp=P.maxHp; P.troops=1; },
+      init(){ P.maxHp=Math.round((80+25*Perks.active('vest'))*curDiff().hpStart); P.hp=P.maxHp; P.troops=1; },
       diff(){ return (1+P.time*.026+(P.hero.lvl-1)*.08)*curDiff().diffMult; },
       spawnInt(){ return Math.max(.22, 1.0-P.time*.012)*curDiff().spawnMult; },
       tierCap(){ return clamp(1+Math.floor((P.hero.lvl-1)/2), 1, Defs.WEAPON_ORDER.length); },
@@ -962,7 +979,25 @@ const Combat={
     }
   },
   earnCoins(n,lx,z){
-    const total=Math.max(1,Math.round(n*Perks.coinMult()*(P.mode==='hero'?P.hero.coinMult:1)));
+    /* ── Army Builder anti-farming guards ── */
+    const ARMY_SESSION_CAP=500; // max coins bankable per Army Builder session
+    const idleMult=(P.mode==='army' && P.armyIdleT>8) ? 0.15 : 1;
+    const total=Math.max(1,Math.round(n*Perks.coinMult()*(P.mode==='hero'?P.hero.coinMult:1)*idleMult));
+    if(P.mode==='army'){
+      if(P.armyCoinsEarned>=ARMY_SESSION_CAP) return; // cap already hit, earn nothing
+      const capped=Math.min(total, ARMY_SESSION_CAP-P.armyCoinsEarned);
+      P.coins+=capped; P.armyCoinsEarned+=capped;
+      Audio2.play('coin');
+      if(lx!==undefined){
+        const label=idleMult<1 ? '+'+capped+'🪙💤' : '+'+capped+'🪙';
+        FX.textW(lx,z,label,'#ffc83d',13);
+      }
+      if(P.armyCoinsEarned>=ARMY_SESSION_CAP && !P.armyCoinsCapped){
+        P.armyCoinsCapped=true;
+        toast('🏦 Army Builder session cap (500🪙) reached — keep fighting for score!',3000);
+      }
+      return;
+    }
     P.coins+=total;
     Audio2.play('coin');
     if(lx!==undefined) FX.textW(lx,z,'+'+total+'🪙','#ffc83d',13);
@@ -1007,7 +1042,7 @@ const Crates={
         else Combat.earnCoins(8,c.lx,c.z);
         break;
       case 'heal':
-        if(P.mode==='army'){ P.troops=Math.min(99,P.troops+2); toast('🪖 +2 Troops'); }
+        if(P.mode==='army'){ P.troops=Math.min(999,P.troops+2); toast('🪖 +2 Troops'); }
         else if(P.mode==='bridge'){ P.troops=Math.min(20,P.troops+1); P.bridgeHp=Math.min(P.bridgeHpMax,P.bridgeHp+15); toast('🪖 +1 Carrier · 🌉 +15'); }
         else { P.hp=Math.min(P.maxHp,P.hp+P.maxHp*.35); toast('❤️ Healed'); }
         break;
@@ -1072,7 +1107,7 @@ const Squad={
   },
   draw(g){
     const n=Math.min(Combat.shooterCount(),28);
-    const px=240+P.lx, py=CAM.playerY();
+    const px=240+P.lx, py=CAM.playerY(); // z=0 → playerY() (bottom of screen)
     const wob=Math.sin(P.time*9)*1.4;
     const shadows=Settings.budget().shadows;
     for(let i=n-1;i>=0;i--){
@@ -1123,8 +1158,8 @@ const Draw={
     for(let i=0;i<26;i++) this.sparkles.push({x:rand(0,480),t:rand(0,3)});
   },
   background(g,dt){
-    /* Dispatch: Bridge Carry = pseudo-3D perspective road; all other modes = top-down. */
-    if(Modes.current!=='bridge'){ this._bgTopDown(g,dt); return; }
+    /* Pseudo-3D perspective background for all modes.
+       Bridge Carry uses the same road/sky/sea view with bridge-specific graphics. */
     if(!this.clouds) this.initSky();
     const LH=Renderer.LH, hy=CAM.horizonY(), py=CAM.playerY();
     this.scroll=(this.scroll+this.roadSpd*dt)%70;
@@ -1232,57 +1267,59 @@ const Draw={
     g.fillStyle=grad; g.fillRect(0,hy-4,480,farY+38-hy);
   },
   _bgTopDown(g,dt){
-    if(!this.clouds) this.initSky();
-    const LH=Renderer.LH, py=CAM.playerY(), topY=CAM.topDownTopY();
-    this.scroll=(this.scroll+this.roadSpd*dt)%70;
-    /* ── water / ground flanking the road (overhead view) ── */
-    const wg=g.createLinearGradient(0,0,0,LH);
-    wg.addColorStop(0,'#0d3f62'); wg.addColorStop(1,'#0a2a42');
-    g.fillStyle=wg; g.fillRect(0,0,480,LH);
-    /* ── road deck (rectangle — no perspective in top-down) ── */
-    const rdL=240-ROAD.half-14, rdW=(ROAD.half+14)*2;
-    g.fillStyle='#cfcabf'; g.fillRect(rdL,topY,rdW,LH-topY);
+    /* Top-down battlefield background.
+       Road runs top→bottom matching the lx→X, z→Y projection.
+       Road is a vertical strip centred at x=240 with half-width = ROAD.half * lxScale. */
+    const LH=Renderer.LH, W=480;
+    const lxScale = 200 / ROAD.half; // must match CAM.project()
+    const roadEdge = ROAD.half * lxScale;         // content half-width = 200 px
+    const railOffset = (ROAD.half + 14) * lxScale; // incl. shoulder ≈ 216 px
+    const roadL = 240 - roadEdge;   // left road edge  (~x=40)
+    const roadR = 240 + roadEdge;   // right road edge (~x=440)
+    const railL = 240 - railOffset; // left guard rail (~x=24)
+    const railR = 240 + railOffset; // right guard rail (~x=456)
+    this.scroll = (this.scroll + this.roadSpd * dt) % 60;
+    /* ── terrain: dark-green grass flanks left and right of road ── */
+    const gg=g.createLinearGradient(0,0,W,0);
+    gg.addColorStop(0,'#1a4a0a'); gg.addColorStop(.08,'#2a6614');
+    gg.addColorStop(.92,'#2a6614'); gg.addColorStop(1,'#1a4a0a');
+    g.fillStyle=gg; g.fillRect(0,0,W,LH);
+    /* ── road deck (vertical strip) ── */
+    g.fillStyle='#cfcabf'; g.fillRect(roadL,0,roadR-roadL,LH);
     /* ── shoulder strips ── */
     g.strokeStyle='#b3aea3'; g.lineWidth=5;
-    for(const sd of[-1,1]){
-      g.beginPath(); g.moveTo(240+sd*ROAD.half*1.04,topY);
-      g.lineTo(240+sd*ROAD.half*1.04,LH); g.stroke();
-    }
+    g.beginPath(); g.moveTo(roadL+8,0); g.lineTo(roadL+8,LH); g.stroke();
+    g.beginPath(); g.moveTo(roadR-8,0); g.lineTo(roadR-8,LH); g.stroke();
     /* ── guard rails ── */
     g.strokeStyle='#a03434'; g.lineWidth=4;
-    for(const sd of[-1,1]){
-      g.beginPath(); g.moveTo(240+sd*(ROAD.half+14),topY);
-      g.lineTo(240+sd*(ROAD.half+14),LH); g.stroke();
-    }
-    /* ── guard-rail posts (scrolling; reuse CAM.project for y position) ── */
+    g.beginPath(); g.moveTo(railL,0); g.lineTo(railL,LH); g.stroke();
+    g.beginPath(); g.moveTo(railR,0); g.lineTo(railR,LH); g.stroke();
+    /* ── guard-rail posts (scroll downward = player advancing, enemies approaching) ── */
     g.fillStyle='#7e2a2a';
-    for(let z=70-this.scroll;z<CAM.zMax;z+=70){
-      const p=CAM.project(0,z);
-      for(const sd of[-1,1]) g.fillRect(240+sd*(ROAD.half+14)-2,p.y-6,4,6);
+    for(let y=this.scroll;y<LH+14;y+=60){
+      g.fillRect(railL-4,y,4,14);
+      g.fillRect(railR,y,4,14);
     }
-    /* ── center dashes (scrolling toward player) ── */
+    /* ── centre dashes (scroll downward) ── */
     g.fillStyle='rgba(0,0,0,.16)';
-    for(let z=70-this.scroll;z<CAM.zMax;z+=70){
-      const p1=CAM.project(0,z), p2=CAM.project(0,Math.min(z+30,CAM.zMax));
-      g.fillRect(240-3.4,p2.y,6.8,Math.max(1,p1.y-p2.y));
+    for(let y=this.scroll-30;y<LH;y+=60){
+      g.fillRect(237,y,6,30);
     }
     /* ── deck seams ── */
     if(Settings.data.glow){
       g.strokeStyle='rgba(0,0,0,.06)'; g.lineWidth=1.5;
-      for(let z=35-this.scroll%35;z<CAM.zMax;z+=140){
-        const p=CAM.project(0,z);
-        g.beginPath(); g.moveTo(rdL+5,p.y); g.lineTo(rdL+rdW-5,p.y); g.stroke();
+      for(let y=this.scroll;y<LH;y+=60){
+        g.beginPath(); g.moveTo(roadL+8,y); g.lineTo(roadR-8,y); g.stroke();
       }
     }
-    /* ── lane dividers (top-down: straight vertical lines) ── */
+    /* ── lane dividers: vertical dashes matching lx→X projection ── */
     if(Modes.laneCount && Modes.laneCount()>1){
       const n=Modes.laneCount();
-      g.strokeStyle='rgba(255,210,80,.55)'; g.lineWidth=3;
+      g.strokeStyle='rgba(255,210,80,.55)'; g.lineWidth=3; g.setLineDash([16,12]);
       for(let i=1;i<n;i++){
-        const dx=-ROAD.half+ROAD.half*2*(i/n);
-        const p0=CAM.project(dx,12), pF=CAM.project(dx,CAM.zMax);
-        g.setLineDash([16,12]);
-        g.beginPath(); g.moveTo(p0.x,p0.y); g.lineTo(pF.x,pF.y); g.stroke();
+        const lx=-ROAD.half+ROAD.half*2*(i/n);
+        const x=CAM.project(lx,0).x; // lx→x via projection
+        g.beginPath(); g.moveTo(x,0); g.lineTo(x,LH); g.stroke();
       }
       g.setLineDash([]);
     }
@@ -1577,10 +1614,10 @@ const UI={
 
 /* ═══════════════════════════ GAME (run lifecycle) ═══════════════════════════ */
 const Game={
-  pendingStage:null, ending:false, endingT:0, popT:0,
+  pendingStage:null, ending:false, ended:false, endingT:0, popT:0,
   start(mode){
     Modes.current=mode;
-    this.ending=false;
+    this.ending=false; this.ended=false;
     P=newPlayer(mode);
     enemies.length=bullets.length=crates.length=gates.length=blockers.length=arrows.length=0;
     particles.length=floaters.length=beams.length=0;
@@ -1608,6 +1645,10 @@ const Game={
     this.end(true);
   },
   end(victory,quiet){
+    // One end per run: a single update tick can reach here from several places
+    // (enemy hit, barrier, gate, arrow); only the first may bank coins / show the screen.
+    if(this.ended) return;
+    this.ended=true;
     const banked=Math.round(P.coins);
     Save.data.coins+=banked;
     const bestKey=Modes.current;
@@ -1628,7 +1669,7 @@ const Game={
     UI.show('scrOver');
   },
   hurt(dmg,troopLoss=1){
-    if(P.shield>0||this.ending) return;
+    if(P.shield>0||this.ending||this.ended) return;
     Audio2.play('hurt'); Renderer.shake(4);
     if(P.mode==='army'){
       P.troops-=troopLoss;
@@ -1658,6 +1699,15 @@ const Game={
       dt*=.45;
     }
     P.time+=dt;
+    // Army Builder idle detection: no drag input for >8s cuts coin earnings
+    if(P.mode==='army'){
+      if(Input.down){ P.armyIdleT=0; P._armyIdleWarned=false; }
+      else P.armyIdleT+=dt;
+      if(P.armyIdleT>8 && !P._armyIdleWarned){
+        P._armyIdleWarned=true;
+        toast('😴 Idle detected — coin drops reduced to 15%!',2200);
+      }
+    }
     if(P.scoreMultT>0){ P.scoreMultT-=dt; if(P.scoreMultT<=0){ P.scoreMult=1; HUD.refreshChips(); } }
     if(P.shield>0){ P.shield-=dt; if(P.shield<=0) HUD.refreshChips(); }
     P.score+=dt*2*P.scoreMult;
@@ -1762,7 +1812,10 @@ const Game={
           Audio2.play('shot');
         }
       }
-      e.z-=e.spd*dt;
+      if(e.archer){ // walk in to a firing position inside weapon reach, then hold (bullets die past z=zMax-40)
+        const st=Defs.ENEMIES.archer.stand;
+        if(e.z>st) e.z=Math.max(st,e.z-70*dt);
+      } else e.z-=e.spd*dt;
       e.lx+=Math.sin(e.wob+P.time*2)*14*dt;
       if(!e.boss && Modes.laneCount()<=1){ // hold lanes while far, converge on the squad when close
         const prox=1-e.z/CAM.zMax;
@@ -1877,7 +1930,7 @@ const Game={
       gt.z-=gt.spd*dt;
       if(gt.z<=14){
         if(P.lx>=gt.l0&&P.lx<=gt.l1){
-          P.troops=clamp(P.troops+gt.val,0,99);
+          P.troops=clamp(P.troops+gt.val,0,999);
           FX.textW(P.lx,40,(gt.val>0?'+':'')+gt.val+' 🪖',gt.val>0?'#7db8ff':'#ff6060',18);
           Audio2.play(gt.val>0?'pickup':'hurt');
           if(P.troops<=0){ this.end(false); return; }
@@ -1967,6 +2020,9 @@ const Engine={
   },
   init(){
     Renderer.init(); Settings.init(); Input.init(); UI.init(); UI.refreshMenu();
+    // the rotate-device overlay hides the HUD and screens: pause a live run behind it
+    matchMedia('(orientation:landscape) and (max-height:500px)').addEventListener('change',e=>{
+      if(e.matches&&this.state==='playing') this.togglePause(); });
     this.last=performance.now();
     requestAnimationFrame(ts=>this.loop(ts));
   }
